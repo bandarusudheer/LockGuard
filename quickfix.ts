@@ -1,0 +1,83 @@
+import * as vscode from "vscode";
+
+interface VulnDiagnosticData {
+  packageName: string;
+  fixedVersion: string | null;
+  cvssScore: number | null;
+  isDirect: boolean;
+}
+
+export class VulnFixProvider implements vscode.CodeActionProvider {
+  static readonly providedCodeActionKinds = [vscode.CodeActionKind.QuickFix];
+
+  provideCodeActions(
+    document: vscode.TextDocument,
+    _range: vscode.Range | vscode.Selection,
+    context: vscode.CodeActionContext
+  ): vscode.CodeAction[] {
+    const actions: vscode.CodeAction[] = [];
+
+    for (const diag of context.diagnostics) {
+      if (diag.source !== "depguard") continue;
+
+      const data = (diag as vscode.Diagnostic & { data?: VulnDiagnosticData }).data;
+      if (!data?.fixedVersion || !data?.packageName) continue;
+
+      const action = new vscode.CodeAction(
+        `Update ${data.packageName} to ${data.fixedVersion}`,
+        vscode.CodeActionKind.QuickFix
+      );
+      action.diagnostics = [diag];
+      action.isPreferred = true;
+      action.edit = buildVersionBumpEdit(
+        document,
+        data.packageName,
+        data.fixedVersion
+      );
+
+      actions.push(action);
+    }
+
+    return actions;
+  }
+}
+
+// Builds a WorkspaceEdit that rewrites the version string for `pkgName` in
+// package.json, preserving the existing range prefix (^, ~, >=, etc.).
+function buildVersionBumpEdit(
+  document: vscode.TextDocument,
+  pkgName: string,
+  fixedVersion: string
+): vscode.WorkspaceEdit {
+  const edit = new vscode.WorkspaceEdit();
+  const lines = document.getText().split("\n");
+
+  const escaped = pkgName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // Matches:  "package-name": "^1.2.3"  or  "1.2.3"  or  ">=1.2.3 <2"
+  const pattern = new RegExp(`"${escaped}"\\s*:\\s*"([^"]+)"`);
+
+  for (let i = 0; i < lines.length; i++) {
+    const match = lines[i].match(pattern);
+    if (!match) continue;
+
+    const currentVersion = match[1];
+    // Preserve leading range prefix so "^1.2.3" becomes "^4.0.0", not "4.0.0"
+    const prefix = currentVersion.match(/^[^0-9]*/)?.[0] ?? "";
+    const replacement = `"${prefix}${fixedVersion}"`;
+
+    const valueStart = lines[i].indexOf(`"${currentVersion}"`);
+    if (valueStart === -1) continue;
+
+    edit.replace(
+      document.uri,
+      new vscode.Range(
+        new vscode.Position(i, valueStart),
+        new vscode.Position(i, valueStart + currentVersion.length + 2)
+      ),
+      replacement
+    );
+    break;
+  }
+
+  return edit;
+}

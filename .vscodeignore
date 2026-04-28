@@ -1,0 +1,14 @@
+# Source — users need the compiled dist/, not the TypeScript
+*.ts
+tsconfig.json
+
+# Dev tooling
+.vscode/**
+.gitignore
+.vscodeignore
+
+# CLI tool — not part of the extension
+cli.js
+
+# Keep compiled output and runtime deps
+!dist/**
