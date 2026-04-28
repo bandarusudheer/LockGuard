@@ -8,7 +8,8 @@
   },
   "categories": ["Linters"],
   "activationEvents": [
-    "workspaceContains:**/package-lock.json"
+    "workspaceContains:**/package-lock.json",
+    "workspaceContains:**/package.json"
   ],
   "main": "./dist/extension.js",
   "contributes": {

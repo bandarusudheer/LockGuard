@@ -21,6 +21,7 @@ const documents = new TextDocuments(TextDocument);
 
 let projectRoot: string | null = null;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+let installPromptShown = false;
 
 // Incremental scan state: avoid re-querying OSV for packages that haven't changed
 let vulnCache = new Map<string, Vulnerability[]>();   // "name@ver" → vulns
@@ -47,13 +48,35 @@ connection.onDidChangeWatchedFiles((_change: DidChangeWatchedFilesParams) => {
   debounceTimer = setTimeout(triggerScan, 500);
 });
 
+function resolveLockfile(root: string): string | null {
+  const top    = path.join(root, "package-lock.json");
+  const hidden = path.join(root, "node_modules", ".package-lock.json");
+
+  if (fs.existsSync(top))    return top;
+  if (fs.existsSync(hidden)) return hidden;
+  return null;
+}
+
 async function triggerScan() {
   if (!projectRoot) return;
 
-  if (!fs.existsSync(path.join(projectRoot, "package-lock.json"))) return;
+  const lockfile = resolveLockfile(projectRoot);
+
+  if (!lockfile) {
+    if (!installPromptShown) {
+      installPromptShown = true;
+      connection.window.showInformationMessage(
+        "DepGuard: No package-lock.json found. Run 'npm install' to enable vulnerability scanning."
+      );
+    }
+    return;
+  }
+
+  // Reset so the prompt re-appears if the lockfile is deleted later
+  installPromptShown = false;
 
   try {
-    const { packages } = parsePackageLock(projectRoot);
+    const { packages } = parsePackageLock(projectRoot, lockfile);
 
     // Build current package map
     const currentMap = new Map<string, Package>();
