@@ -1,8 +1,10 @@
 import { Package, Vulnerability, Severity } from "./types";
 
-const OSV_BATCH_URL = "https://api.osv.dev/v1/querybatch";
-const OSV_VULN_URL  = "https://api.osv.dev/v1/vulns";
-const BATCH_SIZE = 1000; // OSV supports up to 1000 per batch
+const OSV_BATCH_URL      = "https://api.osv.dev/v1/querybatch";
+const OSV_VULN_URL       = "https://api.osv.dev/v1/vulns";
+const BATCH_SIZE         = 1000; // OSV supports up to 1000 per batch
+const FETCH_CONCURRENCY  = 20;   // max simultaneous /vulns/{id} requests
+const FETCH_TIMEOUT_MS   = 10_000;
 
 interface OsvQuery {
   version: string;
@@ -61,6 +63,13 @@ export async function queryOSV(
   return resultMap;
 }
 
+// Wraps fetch with a hard timeout so a stalled OSV API never blocks the scan.
+function fetchWithTimeout(url: string, init?: RequestInit): Promise<Response> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS);
+  return fetch(url, { ...init, signal: ac.signal }).finally(() => clearTimeout(timer));
+}
+
 // Phase 1: querybatch → returns one array of IDs per package
 async function runBatchIds(packages: Package[]): Promise<string[][]> {
   const queries: OsvQuery[] = packages.map((pkg) => ({
@@ -68,7 +77,7 @@ async function runBatchIds(packages: Package[]): Promise<string[][]> {
     package: { name: pkg.name, ecosystem: "npm" },
   }));
 
-  const response = await fetch(OSV_BATCH_URL, {
+  const response = await fetchWithTimeout(OSV_BATCH_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ queries }),
@@ -82,23 +91,30 @@ async function runBatchIds(packages: Package[]): Promise<string[][]> {
   return data.results.map((result) => (result.vulns || []).map((v) => v.id));
 }
 
-// Phase 2: fetch full vuln records for a list of unique IDs in parallel
+// Phase 2: fetch full vuln records in parallel, capped at FETCH_CONCURRENCY.
+// Failed fetches are logged and skipped rather than silently dropped.
 async function fetchVulnDetails(
   ids: string[]
 ): Promise<Map<string, Vulnerability>> {
-  const entries = await Promise.all(
-    ids.map(async (id) => {
-      const response = await fetch(`${OSV_VULN_URL}/${id}`);
-      if (!response.ok) return null;
-      const raw = (await response.json()) as OsvVulnerability;
-      return [id, normalizeVuln(raw)] as const;
-    })
-  );
-
   const map = new Map<string, Vulnerability>();
-  for (const entry of entries) {
-    if (entry) map.set(entry[0], entry[1]);
+
+  for (const batch of chunk(ids, FETCH_CONCURRENCY)) {
+    const entries = await Promise.all(
+      batch.map(async (id) => {
+        const response = await fetchWithTimeout(`${OSV_VULN_URL}/${id}`);
+        if (!response.ok) {
+          console.warn(`[depguard] Failed to fetch vuln ${id}: ${response.status} ${response.statusText}`);
+          return null;
+        }
+        const raw = (await response.json()) as OsvVulnerability;
+        return [id, normalizeVuln(raw)] as const;
+      })
+    );
+    for (const entry of entries) {
+      if (entry) map.set(entry[0], entry[1]);
+    }
   }
+
   return map;
 }
 

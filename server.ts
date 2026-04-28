@@ -8,7 +8,7 @@ import {
   DidChangeWatchedFilesParams,
 } from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
-import { fileURLToPath } from "url";
+import { fileURLToPath, pathToFileURL } from "url";
 import * as path from "path";
 import * as fs from "fs";
 import { parsePackageLock } from "./parser";
@@ -94,7 +94,7 @@ async function triggerScan() {
 
 function publishDiagnostics(root: string, results: ScanResult[]) {
   const pkgJsonPath = path.join(root, "package.json");
-  const pkgJsonUri = `file:///${pkgJsonPath.replace(/\\/g, "/")}`;
+  const pkgJsonUri = pathToFileURL(pkgJsonPath).toString();
 
   let pkgJsonText = "";
   try {

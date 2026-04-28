@@ -129,12 +129,14 @@ function updateStatusBar(mediumDiags: vscode.Diagnostic[]) {
   const count = mediumDiags.length;
   statusBarItem.text = `⚠ ${count} medium vuln${count === 1 ? "" : "s"}`;
 
-  // Keep the tooltip short — full list lives in the scrollable tree view panel
-  const preview = mediumDiags.slice(0, 3).map((d) => `- ${d.message}`).join("\n");
+  // Keep the tooltip short — full list lives in the scrollable tree view panel.
+  // Escape markdown metacharacters in advisory text so a crafted summary
+  // cannot embed [label](command:...) URIs. isTrusted stays false (default).
+  const escapeMd = (s: string) => s.replace(/[[\]()\\`*_{}#+\-.!]/g, "\\$&");
+  const preview = mediumDiags.slice(0, 3)
+    .map((d) => `- ${escapeMd(d.message)}`).join("\n");
   const more = count > 3 ? `\n\n_…and ${count - 3} more — click to see all_` : "";
-  const tooltip = new vscode.MarkdownString(`${preview}${more}`);
-  tooltip.isTrusted = true;
-  statusBarItem.tooltip = tooltip;
+  statusBarItem.tooltip = new vscode.MarkdownString(`${preview}${more}`);
   statusBarItem.command = "depguard.showMediumVulns";
 
   statusBarItem.backgroundColor = new vscode.ThemeColor(

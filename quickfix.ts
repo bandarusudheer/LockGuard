@@ -7,6 +7,11 @@ interface VulnDiagnosticData {
   isDirect: boolean;
 }
 
+// Only accept well-formed semver strings (e.g. "4.17.21", "1.0.0-beta.1").
+// Rejects anything with quotes, newlines, or shell metacharacters that could
+// corrupt package.json when injected via WorkspaceEdit.
+const SEMVER_RE = /^\d+\.\d+\.\d+([-+][\w.+]+)?$/;
+
 export class VulnFixProvider implements vscode.CodeActionProvider {
   static readonly providedCodeActionKinds = [vscode.CodeActionKind.QuickFix];
 
@@ -22,6 +27,9 @@ export class VulnFixProvider implements vscode.CodeActionProvider {
 
       const data = (diag as vscode.Diagnostic & { data?: VulnDiagnosticData }).data;
       if (!data?.fixedVersion || !data?.packageName) continue;
+
+      // Reject malformed or malicious version strings before touching the file
+      if (!SEMVER_RE.test(data.fixedVersion)) continue;
 
       const action = new vscode.CodeAction(
         `Update ${data.packageName} to ${data.fixedVersion}`,
