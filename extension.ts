@@ -10,6 +10,7 @@ import { VulnFixProvider } from "./quickfix";
 
 let client: LanguageClient;
 let statusBarItem: vscode.StatusBarItem;
+let mediumVulnProvider: MediumVulnProvider;
 let lowVulnProvider: LowVulnProvider;
 
 export function activate(context: vscode.ExtensionContext) {
@@ -20,9 +21,22 @@ export function activate(context: vscode.ExtensionContext) {
   );
   context.subscriptions.push(statusBarItem);
 
+  // Tree view panel for MEDIUM severity vulns (scrollable alternative to tooltip)
+  mediumVulnProvider = new MediumVulnProvider();
+  const mediumView = vscode.window.createTreeView("depGuard.mediumVulns", {
+    treeDataProvider: mediumVulnProvider,
+    showCollapseAll: false,
+  });
+  context.subscriptions.push(mediumView);
+
+  // Command to reveal the medium vulns panel (triggered by clicking the status bar badge)
+  context.subscriptions.push(
+    vscode.commands.registerCommand("depguard.showMediumVulns", () => {
+      vscode.commands.executeCommand("depGuard.mediumVulns.focus");
+    })
+  );
+
   // Tree view panel for LOW severity vulns
-  // Requires "contributes.views.explorer" entry in the extension package.json:
-  //   { "id": "depGuard.lowVulns", "name": "Low Severity Vulnerabilities" }
   lowVulnProvider = new LowVulnProvider();
   context.subscriptions.push(
     vscode.window.createTreeView("depGuard.lowVulns", {
@@ -105,6 +119,8 @@ export function activate(context: vscode.ExtensionContext) {
 }
 
 function updateStatusBar(mediumDiags: vscode.Diagnostic[]) {
+  mediumVulnProvider.update(mediumDiags);
+
   if (mediumDiags.length === 0) {
     statusBarItem.hide();
     return;
@@ -112,16 +128,22 @@ function updateStatusBar(mediumDiags: vscode.Diagnostic[]) {
 
   const count = mediumDiags.length;
   statusBarItem.text = `⚠ ${count} medium vuln${count === 1 ? "" : "s"}`;
-  statusBarItem.tooltip = new vscode.MarkdownString(
-    mediumDiags.map((d) => `- ${d.message}`).join("\n")
-  );
+
+  // Keep the tooltip short — full list lives in the scrollable tree view panel
+  const preview = mediumDiags.slice(0, 3).map((d) => `- ${d.message}`).join("\n");
+  const more = count > 3 ? `\n\n_…and ${count - 3} more — click to see all_` : "";
+  const tooltip = new vscode.MarkdownString(`${preview}${more}`);
+  tooltip.isTrusted = true;
+  statusBarItem.tooltip = tooltip;
+  statusBarItem.command = "depguard.showMediumVulns";
+
   statusBarItem.backgroundColor = new vscode.ThemeColor(
     "statusBarItem.warningBackground"
   );
   statusBarItem.show();
 }
 
-// Tree item carrying one low-severity vulnerability diagnostic
+// Tree item carrying one vulnerability diagnostic (shared by Medium and Low panels)
 class VulnItem extends vscode.TreeItem {
   constructor(diag: vscode.Diagnostic) {
     // Label is the vuln ID (stored as code), description is the short summary
@@ -138,6 +160,27 @@ class VulnItem extends vscode.TreeItem {
         arguments: [diag.code.target],
       };
     }
+  }
+}
+
+class MediumVulnProvider implements vscode.TreeDataProvider<vscode.TreeItem> {
+  private items: vscode.TreeItem[] = [];
+
+  private readonly _onDidChangeTreeData =
+    new vscode.EventEmitter<vscode.TreeItem | undefined | void>();
+  readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
+
+  update(diags: vscode.Diagnostic[]) {
+    this.items = diags.map((d) => new VulnItem(d));
+    this._onDidChangeTreeData.fire();
+  }
+
+  getTreeItem(element: vscode.TreeItem) {
+    return element;
+  }
+
+  getChildren(element?: vscode.TreeItem): vscode.TreeItem[] {
+    return element ? [] : this.items;
   }
 }
 

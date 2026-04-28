@@ -12,8 +12,18 @@
   ],
   "main": "./dist/extension.js",
   "contributes": {
+    "commands": [
+      {
+        "command": "depguard.showMediumVulns",
+        "title": "DepGuard: Show Medium Vulnerabilities"
+      }
+    ],
     "views": {
       "explorer": [
+        {
+          "id": "depGuard.mediumVulns",
+          "name": "Medium Severity Vulnerabilities"
+        },
         {
           "id": "depGuard.lowVulns",
           "name": "Low Severity Vulnerabilities"
