@@ -1,0 +1,100 @@
+* DepGuard
+
+Real-time vulnerability scanner for npm packages — detects vulnerable dependencies
+the moment a developer introduces them, not after the build.
+
+Queries the [[https://osv.dev][OSV (Open Source Vulnerabilities)]] database and surfaces findings
+as inline diagnostics directly inside VS Code.
+
+** Features
+
+- Scans =package-lock.json= on every save — no manual trigger needed
+- Shows CVSS score, severity, description, and fix version for each CVE
+- Severity tiering:
+  - 🔴 *CRITICAL / HIGH* → red squiggle inline in =package.json=
+  - 🟡 *MEDIUM* → status bar warning (never interrupts)
+  - 🔵 *LOW* → dedicated panel in the Explorer sidebar
+- One-click quick fix — *"Update [package] to [version]"* bumps the version in =package.json=
+- Covers direct *and* transitive dependencies via lockfile-first scanning
+- Incremental: only re-queries OSV for new or changed packages
+
+** Requirements
+
+- VS Code =^1.80.0=
+- Node.js =^18=
+- An npm project with a =package-lock.json= (run =npm install= first)
+
+** Installation
+
+*** Option A — From source (developers)
+
+#+BEGIN_SRC bash
+git clone https://github.com/bandarusudheer/DepGuard.git
+cd DepGuard
+npm install
+npm run build
+#+END_SRC
+
+Open the folder in VS Code and press =F5=. A second VS Code window opens with
+DepGuard loaded — open any Node.js project in it to start scanning.
+
+*** Option B — From VSIX (end users)
+
+Download the latest =.vsix= from the [[https://github.com/bandarusudheer/DepGuard/releases][Releases]] page, then install it:
+
+#+BEGIN_SRC bash
+code --install-extension depguard-<version>.vsix
+#+END_SRC
+
+Or via the Extensions sidebar: =...= menu → *Install from VSIX*.
+
+** How It Works
+
+#+BEGIN_SRC
+package-lock.json saved
+        ↓
+   500ms debounce
+        ↓
+  Parse lockfile (v1/v2/v3)
+        ↓
+  Diff against last scan
+        ↓
+  Query OSV /v1/querybatch  →  fetch full records /v1/vulns/{id}
+        ↓
+  Map results to Diagnostics
+        ↓
+  Publish to VS Code (squiggles / status bar / panel)
+#+END_SRC
+
+** Project Structure
+
+#+BEGIN_SRC
+├── types.ts        Core data model (Package, Vulnerability, ScanResult)
+├── parser.ts       package-lock.json parser — handles v1, v2, v3 formats
+├── osv.ts          OSV API client — batch query + CVSS scoring
+├── scanner.ts      Wires parser + OSV, applies filters, sorts by severity
+├── cli.ts          CLI runner for manual testing
+├── server.ts       LSP server wrapping the scanner engine
+├── extension.ts    VS Code extension entry point
+├── diagnostics.ts  Maps ScanResult → LSP Diagnostic
+└── quickfix.ts     Maps fixedVersion → VS Code CodeAction
+#+END_SRC
+
+** Testing the Engine via CLI
+
+#+BEGIN_SRC bash
+npm install
+npx ts-node cli.ts /path/to/any/node/project
+#+END_SRC
+
+** Scripts
+
+| Command           | Description                        |
+|-------------------+------------------------------------|
+| =npm run build=   | Compile TypeScript to =dist/=      |
+| =npm run watch=   | Watch mode — recompile on change   |
+| =npm run scan=    | Run CLI scanner on current folder  |
+
+** License
+
+MIT
