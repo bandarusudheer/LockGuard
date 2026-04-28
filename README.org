@@ -38,15 +38,6 @@ npm run build
 Open the folder in VS Code and press =F5=. A second VS Code window opens with
 DepGuard loaded — open any Node.js project in it to start scanning.
 
-*** Option B — From VSIX (end users)
-
-Download the latest =.vsix= from the [[https://github.com/bandarusudheer/DepGuard/releases][Releases]] page, then install it:
-
-#+BEGIN_SRC bash
-code --install-extension depguard-<version>.vsix
-#+END_SRC
-
-Or via the Extensions sidebar: =...= menu → *Install from VSIX*.
 
 ** How It Works
 
