@@ -65,6 +65,7 @@ export function activate(context: vscode.ExtensionContext) {
       fileEvents: [
         vscode.workspace.createFileSystemWatcher("**/package-lock.json"),
         vscode.workspace.createFileSystemWatcher("**/package.json"),
+        vscode.workspace.createFileSystemWatcher("**/node_modules/.package-lock.json"),
       ],
     },
     middleware: {

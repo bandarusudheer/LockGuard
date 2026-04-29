@@ -24,14 +24,14 @@ export interface ParseResult {
   lockfileVersion: number;
 }
 
-export function parsePackageLock(projectPath: string): ParseResult {
-  const lockfilePath = path.join(projectPath, "package-lock.json");
+export function parsePackageLock(projectPath: string, lockfilePath?: string): ParseResult {
+  const resolvedPath = lockfilePath ?? path.join(projectPath, "package-lock.json");
 
-  if (!fs.existsSync(lockfilePath)) {
-    throw new Error(`No package-lock.json found at ${lockfilePath}. Run 'npm install' first.`);
+  if (!fs.existsSync(resolvedPath)) {
+    throw new Error(`No lockfile found at ${resolvedPath}. Run 'npm install' first.`);
   }
 
-  const raw = fs.readFileSync(lockfilePath, "utf-8");
+  const raw = fs.readFileSync(resolvedPath, "utf-8");
   const lockfile: PackageLock = JSON.parse(raw);
 
   if (lockfile.lockfileVersion >= 2 && lockfile.packages) {
