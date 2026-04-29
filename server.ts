@@ -11,6 +11,7 @@ import { TextDocument } from "vscode-languageserver-textdocument";
 import { fileURLToPath, pathToFileURL } from "url";
 import * as path from "path";
 import * as fs from "fs";
+import * as os from "os";
 import { parsePackageLock } from "./parser";
 import { queryOSV } from "./osv";
 import { Package, Vulnerability, ScanResult } from "./types";
@@ -19,14 +20,57 @@ import { buildDiagnostics } from "./diagnostics";
 const connection = createConnection(ProposedFeatures.all);
 const documents = new TextDocuments(TextDocument);
 
+// ── TTL constants ─────────────────────────────────────────────────────────────
+// Vulnerable packages: re-query after 7 days (pick up advisory updates / new fix versions)
+// Clean packages: re-query after 12 hours (catch newly published CVEs quickly)
+const TTL_VULNERABLE_MS = 7 * 24 * 60 * 60 * 1000;
+const TTL_CLEAN_MS      = 12 * 60 * 60 * 1000;
+
+// ── Disk cache location ───────────────────────────────────────────────────────
+const CACHE_DIR  = path.join(os.homedir(), ".depguard");
+const CACHE_FILE = path.join(CACHE_DIR, "cache.json");
+
+// ── Cache types ───────────────────────────────────────────────────────────────
+interface CacheEntry {
+  vulns: Vulnerability[];
+  fetchedAt: number; // Date.now() — absolute timestamp, works across restarts
+}
+
+// ── Runtime state ─────────────────────────────────────────────────────────────
 let projectRoot: string | null = null;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 let installPromptShown = false;
 
-// Incremental scan state: avoid re-querying OSV for packages that haven't changed
-let vulnCache = new Map<string, Vulnerability[]>();   // "name@ver" → vulns
-let packageCache = new Map<string, Package>();        // "name@ver" → package
+let vulnCache    = new Map<string, CacheEntry>(); // "name@ver" → { vulns, fetchedAt }
+let packageCache = new Map<string, Package>();    // "name@ver" → package metadata
 
+// ── Cache helpers ─────────────────────────────────────────────────────────────
+function isCacheStale(entry: CacheEntry): boolean {
+  const ttl = entry.vulns.length > 0 ? TTL_VULNERABLE_MS : TTL_CLEAN_MS;
+  return Date.now() - entry.fetchedAt > ttl;
+}
+
+function loadCache(): void {
+  try {
+    if (!fs.existsSync(CACHE_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(CACHE_FILE, "utf-8")) as Record<string, CacheEntry>;
+    vulnCache = new Map(Object.entries(raw));
+    connection.console.log(`[depguard] Loaded ${vulnCache.size} cache entries from disk`);
+  } catch {
+    vulnCache = new Map();
+  }
+}
+
+function saveCache(): void {
+  try {
+    fs.mkdirSync(CACHE_DIR, { recursive: true });
+    fs.writeFileSync(CACHE_FILE, JSON.stringify(Object.fromEntries(vulnCache)), "utf-8");
+  } catch {
+    // non-fatal — next scan re-queries from OSV
+  }
+}
+
+// ── LSP lifecycle ─────────────────────────────────────────────────────────────
 connection.onInitialize((params: InitializeParams): InitializeResult => {
   projectRoot = params.rootUri
     ? fileURLToPath(params.rootUri)
@@ -40,6 +84,7 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
 });
 
 connection.onInitialized(() => {
+  loadCache();
   triggerScan();
 });
 
@@ -48,6 +93,7 @@ connection.onDidChangeWatchedFiles((_change: DidChangeWatchedFilesParams) => {
   debounceTimer = setTimeout(triggerScan, 500);
 });
 
+// ── Lockfile resolution ───────────────────────────────────────────────────────
 function resolveLockfile(root: string): string | null {
   const top    = path.join(root, "package-lock.json");
   const hidden = path.join(root, "node_modules", ".package-lock.json");
@@ -57,6 +103,7 @@ function resolveLockfile(root: string): string | null {
   return null;
 }
 
+// ── Scan ──────────────────────────────────────────────────────────────────────
 async function triggerScan() {
   if (!projectRoot) return;
 
@@ -72,52 +119,57 @@ async function triggerScan() {
     return;
   }
 
-  // Reset so the prompt re-appears if the lockfile is deleted later
   installPromptShown = false;
 
   try {
     const { packages } = parsePackageLock(projectRoot, lockfile);
 
-    // Build current package map
+    // Build current package map from lockfile
     const currentMap = new Map<string, Package>();
     for (const pkg of packages) {
       currentMap.set(`${pkg.name}@${pkg.version}`, pkg);
     }
 
-    // Evict stale cache entries (packages removed from lockfile)
+    // Evict entries for packages no longer in the lockfile
     for (const key of vulnCache.keys()) {
       if (!currentMap.has(key)) vulnCache.delete(key);
     }
 
-    // Only query OSV for packages not already in cache
-    const toQuery = packages.filter((pkg) => !vulnCache.has(`${pkg.name}@${pkg.version}`));
+    // Query OSV only for packages with no cache entry or a stale one
+    const toQuery = packages.filter((pkg) => {
+      const entry = vulnCache.get(`${pkg.name}@${pkg.version}`);
+      return !entry || isCacheStale(entry);
+    });
 
     if (toQuery.length > 0) {
+      const now   = Date.now();
       const fresh = await queryOSV(toQuery);
       for (const [key, vulns] of fresh) {
-        vulnCache.set(key, vulns);
+        vulnCache.set(key, { vulns, fetchedAt: now });
       }
     }
 
     packageCache = currentMap;
 
-    // Assemble scan results from cache
+    // Assemble results from cache — only packages that have vulnerabilities
     const results: ScanResult[] = [];
-    for (const [key, vulns] of vulnCache) {
-      if (vulns.length === 0) continue;
+    for (const [key, entry] of vulnCache) {
+      if (entry.vulns.length === 0) continue;
       const pkg = packageCache.get(key);
-      if (pkg) results.push({ package: pkg, vulnerabilities: vulns });
+      if (pkg) results.push({ package: pkg, vulnerabilities: entry.vulns });
     }
 
     publishDiagnostics(projectRoot, results);
+    saveCache();
   } catch (err) {
     connection.console.error(`Scan error: ${(err as Error).message}`);
   }
 }
 
+// ── Diagnostics ───────────────────────────────────────────────────────────────
 function publishDiagnostics(root: string, results: ScanResult[]) {
   const pkgJsonPath = path.join(root, "package.json");
-  const pkgJsonUri = pathToFileURL(pkgJsonPath).toString();
+  const pkgJsonUri  = pathToFileURL(pkgJsonPath).toString();
 
   let pkgJsonText = "";
   try {
