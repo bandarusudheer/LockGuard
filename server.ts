@@ -135,15 +135,26 @@ async function triggerScan() {
       if (!currentMap.has(key)) vulnCache.delete(key);
     }
 
-    // Query OSV only for packages with no cache entry or a stale one
+    // Query OSV only for packages with no cache entry or a stale one.
+    // Deduplicate by name@version — the lockfile lists nested installs
+    // separately so the same name@version can appear multiple times.
+    const seen = new Set<string>();
     const toQuery = packages.filter((pkg) => {
-      const entry = vulnCache.get(`${pkg.name}@${pkg.version}`);
-      return !entry || isCacheStale(entry);
+      const key = `${pkg.name}@${pkg.version}`;
+      const entry = vulnCache.get(key);
+      if ((!entry || isCacheStale(entry)) && !seen.has(key)) {
+        seen.add(key);
+        return true;
+      }
+      return false;
     });
 
     if (toQuery.length > 0) {
-      const now   = Date.now();
-      const fresh = await queryOSV(toQuery);
+      connection.sendNotification("depguard/scanStart", { total: toQuery.length });
+      const now = Date.now();
+      const fresh = await queryOSV(toQuery, (scanned, total) => {
+        connection.sendNotification("depguard/progress", { scanned, total });
+      });
       for (const [key, vulns] of fresh) {
         vulnCache.set(key, { vulns, fetchedAt: now });
       }
@@ -160,6 +171,7 @@ async function triggerScan() {
     }
 
     publishDiagnostics(projectRoot, results);
+    connection.sendNotification("depguard/done", { hadVulns: results.length > 0 });
     saveCache();
   } catch (err) {
     connection.console.error(`Scan error: ${(err as Error).message}`);

@@ -3,8 +3,9 @@ import { Package, Vulnerability, Severity } from "./types";
 const OSV_BATCH_URL      = "https://api.osv.dev/v1/querybatch";
 const OSV_VULN_URL       = "https://api.osv.dev/v1/vulns";
 const BATCH_SIZE         = 1000; // OSV supports up to 1000 per batch
-const FETCH_CONCURRENCY  = 20;   // max simultaneous /vulns/{id} requests
+const FETCH_CONCURRENCY  = 100;  // max simultaneous /vulns/{id} requests (OSV has no rate limit)
 const FETCH_TIMEOUT_MS   = 10_000;
+const RETRY_DELAYS_MS    = [1_000, 3_000, 5_000]; // backoff for 429 responses
 
 interface OsvQuery {
   version: string;
@@ -24,12 +25,14 @@ interface OsvBatchResponse {
 }
 
 export async function queryOSV(
-  packages: Package[]
+  packages: Package[],
+  onProgress?: (scanned: number, total: number) => void
 ): Promise<Map<string, Vulnerability[]>> {
   if (packages.length === 0) return new Map();
 
   // Deduplicate by name@version — no point querying the same thing twice
   const unique = deduplicatePackages(packages);
+  const total  = unique.length;
 
   // Step 1: querybatch now returns only ID stubs — collect IDs per package
   const batches = chunk(unique, BATCH_SIZE);
@@ -43,8 +46,15 @@ export async function queryOSV(
     }
   }
 
-  // Step 3: Fetch full vuln records for every unique ID in parallel
-  const vulnDetails = await fetchVulnDetails([...allIds]);
+  // Step 3: Fetch full vuln records, firing progress after each ID batch.
+  // Map ID-fetch progress → approximate package count for the status bar.
+  const vulnDetails = await fetchVulnDetails([...allIds], (fetchedIds, totalIds) => {
+    if (!onProgress) return;
+    const approx = totalIds === 0
+      ? total
+      : Math.min(Math.round((fetchedIds / totalIds) * total), total);
+    onProgress(approx, total);
+  });
 
   // Step 4: Build result map keyed by "name@version"
   const resultMap = new Map<string, Vulnerability[]>();
@@ -92,16 +102,19 @@ async function runBatchIds(packages: Package[]): Promise<string[][]> {
 }
 
 // Phase 2: fetch full vuln records in parallel, capped at FETCH_CONCURRENCY.
-// Failed fetches are logged and skipped rather than silently dropped.
+// onProgress fires after each batch with (fetchedIds, totalIds).
+// 429 responses are retried with exponential backoff before being skipped.
 async function fetchVulnDetails(
-  ids: string[]
+  ids: string[],
+  onProgress?: (fetchedIds: number, totalIds: number) => void
 ): Promise<Map<string, Vulnerability>> {
   const map = new Map<string, Vulnerability>();
+  let fetchedIds = 0;
 
   for (const batch of chunk(ids, FETCH_CONCURRENCY)) {
     const entries = await Promise.all(
       batch.map(async (id) => {
-        const response = await fetchWithTimeout(`${OSV_VULN_URL}/${id}`);
+        const response = await fetchWithRetry(`${OSV_VULN_URL}/${id}`);
         if (!response.ok) {
           console.warn(`[depguard] Failed to fetch vuln ${id}: ${response.status} ${response.statusText}`);
           return null;
@@ -113,9 +126,21 @@ async function fetchVulnDetails(
     for (const entry of entries) {
       if (entry) map.set(entry[0], entry[1]);
     }
+    fetchedIds += batch.length;
+    onProgress?.(fetchedIds, ids.length);
   }
 
   return map;
+}
+
+// Retries on 429 with fixed backoff delays before giving up.
+async function fetchWithRetry(url: string, init?: RequestInit): Promise<Response> {
+  for (const delay of RETRY_DELAYS_MS) {
+    const response = await fetchWithTimeout(url, init);
+    if (response.status !== 429) return response;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+  return fetchWithTimeout(url, init);
 }
 
 function normalizeVuln(raw: OsvVulnerability): Vulnerability {

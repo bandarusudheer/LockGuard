@@ -109,6 +109,35 @@ export function activate(context: vscode.ExtensionContext) {
   client.start();
   context.subscriptions.push(client);
 
+  // ── Scan progress notifications ──────────────────────────────────────────
+  client.onNotification(
+    "depguard/scanStart",
+    ({ total }: { total: number }) => {
+      showScanningStatus(0, total);
+    }
+  );
+
+  client.onNotification(
+    "depguard/progress",
+    ({ scanned, total }: { scanned: number; total: number }) => {
+      showScanningStatus(scanned, total);
+    }
+  );
+
+  client.onNotification(
+    "depguard/done",
+    ({ hadVulns }: { hadVulns: boolean }) => {
+      if (!hadVulns) {
+        statusBarItem.text = "$(check) DepGuard: all clear";
+        statusBarItem.backgroundColor = undefined;
+        statusBarItem.command = undefined;
+        statusBarItem.tooltip = new vscode.MarkdownString("No vulnerabilities found");
+        statusBarItem.show();
+        setTimeout(() => statusBarItem.hide(), 3000);
+      }
+    }
+  );
+
   // Register quick-fix provider for package.json
   context.subscriptions.push(
     vscode.languages.registerCodeActionsProvider(
@@ -117,6 +146,14 @@ export function activate(context: vscode.ExtensionContext) {
       { providedCodeActionKinds: VulnFixProvider.providedCodeActionKinds }
     )
   );
+}
+
+function showScanningStatus(scanned: number, total: number) {
+  statusBarItem.text = `$(sync~spin) DepGuard: scanning (${scanned} / ${total})`;
+  statusBarItem.backgroundColor = undefined;
+  statusBarItem.command = undefined;
+  statusBarItem.tooltip = new vscode.MarkdownString("Querying OSV vulnerability database…");
+  statusBarItem.show();
 }
 
 function updateStatusBar(mediumDiags: vscode.Diagnostic[]) {
