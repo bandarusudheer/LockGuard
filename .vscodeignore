@@ -13,10 +13,13 @@ scripts/**
 README.org
 HANDOFF_V2.md
 
-# CLI tool — not part of the extension
-cli.js
+# Only keep the two bundled entry points + icon
 dist/cli.js
-
-# Keep compiled output, icon, and runtime deps
-!dist/**
-!images/**
+dist/diagnostics.js
+dist/index.js
+dist/osv.js
+dist/parser.js
+dist/quickfix.js
+dist/scanner.js
+dist/types.js
+cli.js

@@ -13,7 +13,9 @@
     "vscode": "^1.80.0"
   },
   "icon": "images/icon.png",
-  "categories": ["Linters"],
+  "categories": [
+    "Linters"
+  ],
   "activationEvents": [
     "workspaceContains:**/package-lock.json",
     "workspaceContains:**/package.json"
@@ -40,11 +42,12 @@
     }
   },
   "scripts": {
-    "build": "tsc",
+    "build": "npm run bundle",
+    "bundle": "esbuild extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node && esbuild server.ts --bundle --outfile=dist/server.js --format=cjs --platform=node",
     "watch": "tsc --watch",
     "scan": "ts-node cli.ts",
-    "package": "vsce package",
-    "publish": "vsce publish"
+    "package": "npm run bundle && vsce package",
+    "publish": "npm run bundle && vsce publish"
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1",
@@ -55,6 +58,7 @@
     "@types/node": "^20.0.0",
     "@types/vscode": "^1.80.0",
     "@vscode/vsce": "^3.0.0",
+    "esbuild": "^0.28.0",
     "ts-node": "^10.9.1",
     "typescript": "^5.0.0"
   }

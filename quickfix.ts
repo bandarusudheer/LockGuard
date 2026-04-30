@@ -1,16 +1,17 @@
 import * as vscode from "vscode";
 
-interface VulnDiagnosticData {
-  packageName: string;
-  fixedVersion: string | null;
-  cvssScore: number | null;
-  isDirect: boolean;
-}
-
 // Only accept well-formed semver strings (e.g. "4.17.21", "1.0.0-beta.1").
 // Rejects anything with quotes, newlines, or shell metacharacters that could
 // corrupt package.json when injected via WorkspaceEdit.
 const SEMVER_RE = /^\d+\.\d+\.\d+([-+][\w.+]+)?$/;
+
+// Extract fix version from diagnostic message format:
+// "[CVE-xxx] (CVSS x.x) summary — fix: 1.2.3"
+const FIX_RE = /— fix: ([\d.]+(?:-[\w.+]+)?)\s*$/;
+
+// Extract package name from the quoted string at the diagnostic range:
+// "package-name": "^1.2.3"
+const PKG_NAME_RE = /^"([^"]+)"/;
 
 export class VulnFixProvider implements vscode.CodeActionProvider {
   static readonly providedCodeActionKinds = [vscode.CodeActionKind.QuickFix];
@@ -25,22 +26,30 @@ export class VulnFixProvider implements vscode.CodeActionProvider {
     for (const diag of context.diagnostics) {
       if (diag.source !== "lockguard") continue;
 
-      const data = (diag as vscode.Diagnostic & { data?: VulnDiagnosticData }).data;
-      if (!data?.fixedVersion || !data?.packageName) continue;
+      // Extract fix version from the message text
+      const fixMatch = diag.message.match(FIX_RE);
+      if (!fixMatch) continue;
+      const fixedVersion = fixMatch[1];
+
+      // Extract package name from the document at the diagnostic range
+      const rangeText = document.getText(diag.range);
+      const nameMatch = rangeText.match(PKG_NAME_RE);
+      if (!nameMatch) continue;
+      const packageName = nameMatch[1];
 
       // Reject malformed or malicious version strings before touching the file
-      if (!SEMVER_RE.test(data.fixedVersion)) continue;
+      if (!SEMVER_RE.test(fixedVersion)) continue;
 
       const action = new vscode.CodeAction(
-        `Update ${data.packageName} to ${data.fixedVersion}`,
+        `Update ${packageName} to ${fixedVersion}`,
         vscode.CodeActionKind.QuickFix
       );
       action.diagnostics = [diag];
       action.isPreferred = true;
       action.edit = buildVersionBumpEdit(
         document,
-        data.packageName,
-        data.fixedVersion
+        packageName,
+        fixedVersion
       );
 
       actions.push(action);
