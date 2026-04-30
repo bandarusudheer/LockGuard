@@ -6,9 +6,16 @@ tsconfig.json
 .vscode/**
 .gitignore
 .vscodeignore
+node_modules/**
+scripts/**
+
+# Docs not needed in the package
+README.org
+HANDOFF_V2.md
 
 # CLI tool — not part of the extension
 cli.js
 
-# Keep compiled output and runtime deps
+# Keep compiled output, icon, and runtime deps
 !dist/**
+!images/**

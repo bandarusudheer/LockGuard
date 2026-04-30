@@ -3,6 +3,12 @@
   "displayName": "LockGuard",
   "description": "LockGuard — detects vulnerable npm packages in real-time via OSV",
   "version": "0.1.0",
+  "publisher": "sudheerbandaru",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bandarusudheer/LockGuard.git"
+  },
   "engines": {
     "vscode": "^1.80.0"
   },
@@ -36,7 +42,9 @@
   "scripts": {
     "build": "tsc",
     "watch": "tsc --watch",
-    "scan": "ts-node cli.ts"
+    "scan": "ts-node cli.ts",
+    "package": "vsce package",
+    "publish": "vsce publish"
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1",
@@ -46,6 +54,7 @@
   "devDependencies": {
     "@types/node": "^20.0.0",
     "@types/vscode": "^1.80.0",
+    "@vscode/vsce": "^3.0.0",
     "ts-node": "^10.9.1",
     "typescript": "^5.0.0"
   }
