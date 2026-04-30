@@ -23,7 +23,7 @@ export class VulnFixProvider implements vscode.CodeActionProvider {
     const actions: vscode.CodeAction[] = [];
 
     for (const diag of context.diagnostics) {
-      if (diag.source !== "depguard") continue;
+      if (diag.source !== "lockguard") continue;
 
       const data = (diag as vscode.Diagnostic & { data?: VulnDiagnosticData }).data;
       if (!data?.fixedVersion || !data?.packageName) continue;

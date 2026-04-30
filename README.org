@@ -1,4 +1,4 @@
-* DepGuard
+* LockGuard
 
 Real-time vulnerability scanner for npm packages — detects vulnerable dependencies
 the moment a developer introduces them, not after the build.
@@ -29,14 +29,14 @@ as inline diagnostics directly inside VS Code.
 *** Option A — From source (developers)
 
 #+BEGIN_SRC bash
-git clone https://github.com/bandarusudheer/DepGuard.git
-cd DepGuard
+git clone https://github.com/bandarusudheer/LockGuard.git
+cd LockGuard
 npm install
 npm run build
 #+END_SRC
 
 Open the folder in VS Code and press =F5=. A second VS Code window opens with
-DepGuard loaded — open any Node.js project in it to start scanning.
+LockGuard loaded — open any Node.js project in it to start scanning.
 
 
 ** How It Works

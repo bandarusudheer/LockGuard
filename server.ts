@@ -28,7 +28,7 @@ const TTL_VULNERABLE_MS = 7 * 24 * 60 * 60 * 1000;
 const TTL_CLEAN_MS      = 12 * 60 * 60 * 1000;
 
 // ── Disk cache location ───────────────────────────────────────────────────────
-const CACHE_DIR  = path.join(os.homedir(), ".depguard");
+const CACHE_DIR  = path.join(os.homedir(), ".lockguard");
 const CACHE_FILE = path.join(CACHE_DIR, "cache.json");
 
 // ── Cache types ───────────────────────────────────────────────────────────────
@@ -57,7 +57,7 @@ function loadCache(): void {
     if (!fs.existsSync(CACHE_FILE)) return;
     const raw = JSON.parse(fs.readFileSync(CACHE_FILE, "utf-8")) as Record<string, CacheEntry>;
     vulnCache = new Map(Object.entries(raw));
-    connection.console.log(`[depguard] Loaded ${vulnCache.size} cache entries from disk`);
+    connection.console.log(`[lockguard] Loaded ${vulnCache.size} cache entries from disk`);
   } catch {
     vulnCache = new Map();
   }
@@ -138,7 +138,7 @@ async function triggerScan() {
     if (!installPromptShown) {
       installPromptShown = true;
       connection.window.showInformationMessage(
-        "DepGuard: No package-lock.json found. Run 'npm install' to enable vulnerability scanning."
+        "LockGuard: No package-lock.json found. Run 'npm install' to enable vulnerability scanning."
       );
     }
     return;
@@ -175,10 +175,10 @@ async function triggerScan() {
     });
 
     if (toQuery.length > 0) {
-      connection.sendNotification("depguard/scanStart", { total: toQuery.length });
+      connection.sendNotification("lockguard/scanStart", { total: toQuery.length });
       const now = Date.now();
       const fresh = await queryOSV(toQuery, (scanned, total) => {
-        connection.sendNotification("depguard/progress", { scanned, total });
+        connection.sendNotification("lockguard/progress", { scanned, total });
       });
       for (const [key, vulns] of fresh) {
         vulnCache.set(key, { vulns, fetchedAt: now });
@@ -196,7 +196,7 @@ async function triggerScan() {
     }
 
     publishDiagnostics(projectRoot, results);
-    connection.sendNotification("depguard/done", { hadVulns: results.length > 0 });
+    connection.sendNotification("lockguard/done", { hadVulns: results.length > 0 });
     saveCache();
   } catch (err) {
     connection.console.error(`Scan error: ${(err as Error).message}`);
@@ -204,11 +204,11 @@ async function triggerScan() {
       (err.name === "AbortError" || err.message.toLowerCase().includes("fetch"));
     if (isNetworkError) {
       connection.window.showWarningMessage(
-        "DepGuard: Could not reach OSV database. Will retry when network is available."
+        "LockGuard: Could not reach OSV database. Will retry when network is available."
       );
       startNetworkPolling();
     }
-    connection.sendNotification("depguard/done", { hadVulns: false, error: true });
+    connection.sendNotification("lockguard/done", { hadVulns: false, error: true });
   }
 }
 

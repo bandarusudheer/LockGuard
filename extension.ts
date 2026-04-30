@@ -23,7 +23,7 @@ export function activate(context: vscode.ExtensionContext) {
 
   // Tree view panel for MEDIUM severity vulns (scrollable alternative to tooltip)
   mediumVulnProvider = new MediumVulnProvider();
-  const mediumView = vscode.window.createTreeView("depGuard.mediumVulns", {
+  const mediumView = vscode.window.createTreeView("lockGuard.mediumVulns", {
     treeDataProvider: mediumVulnProvider,
     showCollapseAll: false,
   });
@@ -31,15 +31,15 @@ export function activate(context: vscode.ExtensionContext) {
 
   // Command to reveal the medium vulns panel (triggered by clicking the status bar badge)
   context.subscriptions.push(
-    vscode.commands.registerCommand("depguard.showMediumVulns", () => {
-      vscode.commands.executeCommand("depGuard.mediumVulns.focus");
+    vscode.commands.registerCommand("lockguard.showMediumVulns", () => {
+      vscode.commands.executeCommand("lockGuard.mediumVulns.focus");
     })
   );
 
   // Tree view panel for LOW severity vulns
   lowVulnProvider = new LowVulnProvider();
   context.subscriptions.push(
-    vscode.window.createTreeView("depGuard.lowVulns", {
+    vscode.window.createTreeView("lockGuard.lowVulns", {
       treeDataProvider: lowVulnProvider,
       showCollapseAll: false,
     })
@@ -100,8 +100,8 @@ export function activate(context: vscode.ExtensionContext) {
   };
 
   client = new LanguageClient(
-    "depguard",
-    "DepGuard",
+    "lockguard",
+    "LockGuard",
     serverOptions,
     clientOptions
   );
@@ -111,24 +111,28 @@ export function activate(context: vscode.ExtensionContext) {
 
   // ── Scan progress notifications ──────────────────────────────────────────
   client.onNotification(
-    "depguard/scanStart",
+    "lockguard/scanStart",
     ({ total }: { total: number }) => {
       showScanningStatus(0, total);
     }
   );
 
   client.onNotification(
-    "depguard/progress",
+    "lockguard/progress",
     ({ scanned, total }: { scanned: number; total: number }) => {
       showScanningStatus(scanned, total);
     }
   );
 
   client.onNotification(
-    "depguard/done",
-    ({ hadVulns }: { hadVulns: boolean }) => {
+    "lockguard/done",
+    ({ hadVulns, error }: { hadVulns: boolean; error?: boolean }) => {
+      if (error) {
+        statusBarItem.hide();
+        return;
+      }
       if (!hadVulns) {
-        statusBarItem.text = "$(check) DepGuard: all clear";
+        statusBarItem.text = "$(check) LockGuard: all clear";
         statusBarItem.backgroundColor = undefined;
         statusBarItem.command = undefined;
         statusBarItem.tooltip = new vscode.MarkdownString("No vulnerabilities found");
@@ -149,7 +153,7 @@ export function activate(context: vscode.ExtensionContext) {
 }
 
 function showScanningStatus(scanned: number, total: number) {
-  statusBarItem.text = `$(sync~spin) DepGuard: scanning (${scanned} / ${total})`;
+  statusBarItem.text = `$(sync~spin) LockGuard: scanning (${scanned} / ${total})`;
   statusBarItem.backgroundColor = undefined;
   statusBarItem.command = undefined;
   statusBarItem.tooltip = new vscode.MarkdownString("Querying OSV vulnerability database…");
@@ -175,7 +179,7 @@ function updateStatusBar(mediumDiags: vscode.Diagnostic[]) {
     .map((d) => `- ${escapeMd(d.message)}`).join("\n");
   const more = count > 3 ? `\n\n_…and ${count - 3} more — click to see all_` : "";
   statusBarItem.tooltip = new vscode.MarkdownString(`${preview}${more}`);
-  statusBarItem.command = "depguard.showMediumVulns";
+  statusBarItem.command = "lockguard.showMediumVulns";
 
   statusBarItem.backgroundColor = new vscode.ThemeColor(
     "statusBarItem.warningBackground"

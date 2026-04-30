@@ -1,11 +1,12 @@
 {
-  "name": "depguard",
-  "displayName": "DepGuard",
-  "description": "DepGuard — detects vulnerable npm packages in real-time via OSV",
+  "name": "lockguard",
+  "displayName": "LockGuard",
+  "description": "LockGuard — detects vulnerable npm packages in real-time via OSV",
   "version": "0.1.0",
   "engines": {
     "vscode": "^1.80.0"
   },
+  "icon": "images/icon.png",
   "categories": ["Linters"],
   "activationEvents": [
     "workspaceContains:**/package-lock.json",
@@ -15,18 +16,18 @@
   "contributes": {
     "commands": [
       {
-        "command": "depguard.showMediumVulns",
-        "title": "DepGuard: Show Medium Vulnerabilities"
+        "command": "lockguard.showMediumVulns",
+        "title": "LockGuard: Show Medium Vulnerabilities"
       }
     ],
     "views": {
       "explorer": [
         {
-          "id": "depGuard.mediumVulns",
+          "id": "lockGuard.mediumVulns",
           "name": "Medium Severity Vulnerabilities"
         },
         {
-          "id": "depGuard.lowVulns",
+          "id": "lockGuard.lowVulns",
           "name": "Low Severity Vulnerabilities"
         }
       ]
