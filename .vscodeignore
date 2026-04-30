@@ -15,6 +15,7 @@ HANDOFF_V2.md
 
 # CLI tool — not part of the extension
 cli.js
+dist/cli.js
 
 # Keep compiled output, icon, and runtime deps
 !dist/**
