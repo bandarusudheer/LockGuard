@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from "url";
 import * as path from "path";
 import * as fs from "fs";
 import * as os from "os";
+import * as dns from "dns";
 import { parsePackageLock } from "./parser";
 import { queryOSV } from "./osv";
 import { Package, Vulnerability, ScanResult } from "./types";
@@ -43,6 +44,7 @@ let installPromptShown = false;
 
 let vulnCache    = new Map<string, CacheEntry>(); // "name@ver" → { vulns, fetchedAt }
 let packageCache = new Map<string, Package>();    // "name@ver" → package metadata
+let networkPollTimer: ReturnType<typeof setInterval> | null = null;
 
 // ── Cache helpers ─────────────────────────────────────────────────────────────
 function isCacheStale(entry: CacheEntry): boolean {
@@ -67,6 +69,28 @@ function saveCache(): void {
     fs.writeFileSync(CACHE_FILE, JSON.stringify(Object.fromEntries(vulnCache)), "utf-8");
   } catch {
     // non-fatal — next scan re-queries from OSV
+  }
+}
+
+// ── Network polling ───────────────────────────────────────────────────────────
+const NETWORK_POLL_INTERVAL_MS = 5_000;
+
+function startNetworkPolling(): void {
+  if (networkPollTimer) return;
+  networkPollTimer = setInterval(() => {
+    dns.lookup("api.osv.dev", (err) => {
+      if (!err) {
+        stopNetworkPolling();
+        triggerScan();
+      }
+    });
+  }, NETWORK_POLL_INTERVAL_MS);
+}
+
+function stopNetworkPolling(): void {
+  if (networkPollTimer) {
+    clearInterval(networkPollTimer);
+    networkPollTimer = null;
   }
 }
 
@@ -106,6 +130,7 @@ function resolveLockfile(root: string): string | null {
 // ── Scan ──────────────────────────────────────────────────────────────────────
 async function triggerScan() {
   if (!projectRoot) return;
+  stopNetworkPolling();
 
   const lockfile = resolveLockfile(projectRoot);
 
@@ -175,6 +200,15 @@ async function triggerScan() {
     saveCache();
   } catch (err) {
     connection.console.error(`Scan error: ${(err as Error).message}`);
+    const isNetworkError = err instanceof Error &&
+      (err.name === "AbortError" || err.message.toLowerCase().includes("fetch"));
+    if (isNetworkError) {
+      connection.window.showWarningMessage(
+        "DepGuard: Could not reach OSV database. Will retry when network is available."
+      );
+      startNetworkPolling();
+    }
+    connection.sendNotification("depguard/done", { hadVulns: false, error: true });
   }
 }
 
