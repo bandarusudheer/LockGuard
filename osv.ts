@@ -116,7 +116,7 @@ async function fetchVulnDetails(
       batch.map(async (id) => {
         const response = await fetchWithRetry(`${OSV_VULN_URL}/${id}`);
         if (!response.ok) {
-          console.warn(`[depguard] Failed to fetch vuln ${id}: ${response.status} ${response.statusText}`);
+          console.warn(`[lockguard] Failed to fetch vuln ${id}: ${response.status} ${response.statusText}`);
           return null;
         }
         const raw = (await response.json()) as OsvVulnerability;

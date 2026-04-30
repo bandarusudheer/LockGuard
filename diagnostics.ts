@@ -23,7 +23,7 @@ export function buildDiagnostics(
         severity: toDiagnosticSeverity(vuln.severity),
         range: findPackageRange(pkgJsonText, result.package.name),
         message: `[${vuln.id}]${cvssNote} ${vuln.summary}${fixNote}`,
-        source: "depguard",
+        source: "lockguard",
         code: vuln.id,
         codeDescription: { href: vuln.referenceUrl },
         data: {
