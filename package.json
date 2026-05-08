@@ -2,7 +2,7 @@
   "name": "lockguard",
   "displayName": "LockGuard",
   "description": "LockGuard — detects vulnerable npm packages in real-time via OSV",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "sudheerbandaru",
   "license": "MIT",
   "repository": {
