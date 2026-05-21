@@ -1,8 +1,8 @@
 {
   "name": "lockguard",
   "displayName": "LockGuard",
-  "description": "LockGuard — detects vulnerable npm packages in real-time via OSV",
-  "version": "0.1.1",
+  "description": "LockGuard — detects vulnerable npm and Python packages in real-time via OSV",
+  "version": "0.2.0",
   "publisher": "sudheerbandaru",
   "license": "MIT",
   "repository": {
@@ -18,7 +18,10 @@
   ],
   "activationEvents": [
     "workspaceContains:**/package-lock.json",
-    "workspaceContains:**/package.json"
+    "workspaceContains:**/package.json",
+    "workspaceContains:**/requirements.txt",
+    "workspaceContains:**/Pipfile.lock",
+    "workspaceContains:**/poetry.lock"
   ],
   "main": "./dist/extension.js",
   "contributes": {

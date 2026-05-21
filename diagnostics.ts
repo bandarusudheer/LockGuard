@@ -10,7 +10,8 @@ import { ScanResult } from "./types";
 // re-parsing — fixedVersion, packageName, cvssScore, isDirect.
 export function buildDiagnostics(
   results: ScanResult[],
-  pkgJsonText: string
+  manifestText: string,
+  ecosystem: "npm" | "PyPI" = "npm"
 ): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
 
@@ -21,7 +22,9 @@ export function buildDiagnostics(
 
       diagnostics.push({
         severity: toDiagnosticSeverity(vuln.severity),
-        range: findPackageRange(pkgJsonText, result.package.name),
+        range: ecosystem === "PyPI"
+          ? findPythonPackageRange(manifestText, result.package.name)
+          : findPackageRange(manifestText, result.package.name),
         message: `[${vuln.id}]${cvssNote} ${vuln.summary}${fixNote}`,
         source: "lockguard",
         code: vuln.id,
@@ -53,6 +56,32 @@ export function findPackageRange(pkgJsonText: string, pkgName: string): Range {
       return {
         start: { line: i, character: col },
         end:   { line: i, character: col + pkgName.length + 2 },
+      };
+    }
+  }
+
+  return { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } };
+}
+
+// Find the line in a Python manifest where a package is declared.
+// Handles three formats:
+//   requirements.txt:  flask==2.2.0
+//   Pipfile:           flask = "==2.2.0"
+//   pyproject.toml:    flask = "^2.2"
+// The returned range covers only the package name characters (no quotes/operators),
+// so document.getText(range) === pkgName in the quick-fix provider.
+export function findPythonPackageRange(text: string, pkgName: string): Range {
+  const lines = text.split("\n");
+  const escaped = pkgName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // Match name followed by == (requirements.txt) or = (TOML Pipfile/pyproject)
+  const pattern = new RegExp(`^\\s*${escaped}\\s*(==|=)`, "i");
+
+  for (let i = 0; i < lines.length; i++) {
+    if (pattern.test(lines[i])) {
+      const col = lines[i].toLowerCase().indexOf(pkgName.toLowerCase());
+      return {
+        start: { line: i, character: col },
+        end:   { line: i, character: col + pkgName.length },
       };
     }
   }

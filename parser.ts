@@ -131,3 +131,128 @@ function readPackageJson(projectPath: string): {
     return {};
   }
 }
+
+// ── Python parsers ────────────────────────────────────────────────────────────
+
+/**
+ * Parse requirements.txt — lines like:
+ *   flask==2.3.2
+ *   requests==2.31.0
+ *   # comments and blank lines are skipped
+ *   -r other.txt  (ignored)
+ *   package>=1.0  (ignored — no pinned version)
+ */
+export function parseRequirementsTxt(filePath: string): ParseResult {
+  const raw = fs.readFileSync(filePath, "utf-8");
+  const packages: Package[] = [];
+
+  for (const line of raw.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("-")) continue;
+
+    // Match "name==version" (exact pin only — ranges are not scannable)
+    const match = trimmed.match(/^([A-Za-z0-9_][A-Za-z0-9._-]*)\s*==\s*([\d.]+(?:[.a-zA-Z0-9_-]*))/);
+    if (!match) continue;
+
+    packages.push({
+      name: normalizePyPIName(match[1]),
+      version: match[2],
+      ecosystem: "PyPI",
+      isDev: false, // requirements.txt has no dev/prod distinction
+      isDirect: true,
+    });
+  }
+
+  return { packages, lockfileVersion: 0 };
+}
+
+/**
+ * Parse Pipfile.lock — JSON with structure:
+ * {
+ *   "default": { "flask": { "version": "==2.3.2" }, ... },
+ *   "develop": { "pytest": { "version": "==7.4.0" }, ... }
+ * }
+ */
+export function parsePipfileLock(filePath: string): ParseResult {
+  const raw = fs.readFileSync(filePath, "utf-8");
+  const lockfile = JSON.parse(raw);
+  const packages: Package[] = [];
+
+  for (const [section, isDev] of [["default", false], ["develop", true]] as const) {
+    const deps = lockfile[section];
+    if (!deps || typeof deps !== "object") continue;
+
+    for (const [name, entry] of Object.entries(deps)) {
+      const e = entry as { version?: string };
+      if (!e.version) continue;
+
+      // Pipfile.lock versions are prefixed with "==" — strip it
+      const version = e.version.replace(/^==/, "");
+
+      packages.push({
+        name: normalizePyPIName(name),
+        version,
+        ecosystem: "PyPI",
+        isDev,
+        isDirect: true, // Pipfile.lock includes transitive deps but doesn't distinguish
+      });
+    }
+  }
+
+  return { packages, lockfileVersion: 0 };
+}
+
+/**
+ * Parse poetry.lock — TOML-like format with repeated [[package]] blocks:
+ * [[package]]
+ * name = "flask"
+ * version = "2.3.2"
+ * description = "..."
+ * category = "main"   (poetry <1.2)  or  groups = ["dev"]  (poetry >=1.5)
+ */
+export function parsePoetryLock(filePath: string): ParseResult {
+  const raw = fs.readFileSync(filePath, "utf-8");
+  const packages: Package[] = [];
+
+  // Split into [[package]] blocks
+  const blocks = raw.split(/^\[\[package\]\]\s*$/m);
+
+  for (const block of blocks) {
+    const name = extractTomlValue(block, "name");
+    const version = extractTomlValue(block, "version");
+    if (!name || !version) continue;
+
+    // Detect dev dependency:
+    // poetry <1.2: category = "dev"
+    // poetry >=1.5: check if "dev" appears in optional-groups or groups
+    const category = extractTomlValue(block, "category");
+    const isDev = category === "dev" || /groups\s*=\s*\[.*"dev".*\]/m.test(block);
+
+    packages.push({
+      name: normalizePyPIName(name),
+      version,
+      ecosystem: "PyPI",
+      isDev,
+      isDirect: true, // poetry.lock doesn't distinguish direct vs transitive
+    });
+  }
+
+  return { packages, lockfileVersion: 0 };
+}
+
+/** Extract a simple string value from a TOML block: key = "value" */
+function extractTomlValue(block: string, key: string): string | null {
+  const regex = new RegExp(`^${key}\\s*=\\s*"([^"]*)"`, "m");
+  const match = block.match(regex);
+  return match ? match[1] : null;
+}
+
+/**
+ * Normalize PyPI package names — PEP 503:
+ * all comparisons should be case-insensitive and treat hyphens,
+ * underscores, and periods as equivalent.
+ * OSV uses lowercase hyphenated names.
+ */
+function normalizePyPIName(name: string): string {
+  return name.toLowerCase().replace(/[_.]/g, "-");
+}
