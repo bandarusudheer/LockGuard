@@ -84,7 +84,7 @@ function fetchWithTimeout(url: string, init?: RequestInit): Promise<Response> {
 async function runBatchIds(packages: Package[]): Promise<string[][]> {
   const queries: OsvQuery[] = packages.map((pkg) => ({
     version: pkg.version,
-    package: { name: pkg.name, ecosystem: "npm" },
+    package: { name: pkg.name, ecosystem: pkg.ecosystem },
   }));
 
   const response = await fetchWithTimeout(OSV_BATCH_URL, {

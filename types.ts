@@ -3,7 +3,7 @@ export type Severity = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "UNKNOWN";
 export interface Package {
   name: string;
   version: string;
-  ecosystem: "npm";
+  ecosystem: "npm" | "PyPI";
   isDev: boolean;
   isDirect: boolean;
 }

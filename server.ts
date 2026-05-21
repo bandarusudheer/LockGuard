@@ -13,7 +13,7 @@ import * as path from "path";
 import * as fs from "fs";
 import * as os from "os";
 import * as dns from "dns";
-import { parsePackageLock } from "./parser";
+import { parsePackageLock, parseRequirementsTxt, parsePipfileLock, parsePoetryLock } from "./parser";
 import { queryOSV } from "./osv";
 import { Package, Vulnerability, ScanResult } from "./types";
 import { buildDiagnostics } from "./diagnostics";
@@ -118,13 +118,64 @@ connection.onDidChangeWatchedFiles((_change: DidChangeWatchedFilesParams) => {
 });
 
 // ── Lockfile resolution ───────────────────────────────────────────────────────
-function resolveLockfile(root: string): string | null {
-  const top    = path.join(root, "package-lock.json");
-  const hidden = path.join(root, "node_modules", ".package-lock.json");
+interface DetectedLockfile {
+  path: string;
+  type: "npm" | "requirements" | "pipfile" | "poetry";
+}
 
-  if (fs.existsSync(top))    return top;
-  if (fs.existsSync(hidden)) return hidden;
-  return null;
+function detectLockfiles(root: string): DetectedLockfile[] {
+  const found: DetectedLockfile[] = [];
+
+  // npm
+  const npmTop    = path.join(root, "package-lock.json");
+  const npmHidden = path.join(root, "node_modules", ".package-lock.json");
+  if (fs.existsSync(npmTop))         found.push({ path: npmTop, type: "npm" });
+  else if (fs.existsSync(npmHidden)) found.push({ path: npmHidden, type: "npm" });
+
+  // Python — requirements.txt
+  const reqTxt = path.join(root, "requirements.txt");
+  if (fs.existsSync(reqTxt)) found.push({ path: reqTxt, type: "requirements" });
+
+  // Python — Pipfile.lock
+  const pipLock = path.join(root, "Pipfile.lock");
+  if (fs.existsSync(pipLock)) found.push({ path: pipLock, type: "pipfile" });
+
+  // Python — poetry.lock
+  const poetryLock = path.join(root, "poetry.lock");
+  if (fs.existsSync(poetryLock)) found.push({ path: poetryLock, type: "poetry" });
+
+  return found;
+}
+
+// ── Parse packages from detected lockfiles ───────────────────────────────────
+function parseDetectedLockfiles(root: string, lockfiles: DetectedLockfile[]): Package[] {
+  const allPackages: Package[] = [];
+
+  for (const lf of lockfiles) {
+    try {
+      let result;
+      switch (lf.type) {
+        case "npm":
+          result = parsePackageLock(root, lf.path);
+          break;
+        case "requirements":
+          result = parseRequirementsTxt(lf.path);
+          break;
+        case "pipfile":
+          result = parsePipfileLock(lf.path);
+          break;
+        case "poetry":
+          result = parsePoetryLock(lf.path);
+          break;
+      }
+      allPackages.push(...result.packages);
+      connection.console.log(`[lockguard] Parsed ${result.packages.length} packages from ${path.basename(lf.path)}`);
+    } catch (err) {
+      connection.console.error(`[lockguard] Failed to parse ${lf.path}: ${(err as Error).message}`);
+    }
+  }
+
+  return allPackages;
 }
 
 // ── Scan ──────────────────────────────────────────────────────────────────────
@@ -132,13 +183,13 @@ async function triggerScan() {
   if (!projectRoot) return;
   stopNetworkPolling();
 
-  const lockfile = resolveLockfile(projectRoot);
+  const lockfiles = detectLockfiles(projectRoot);
 
-  if (!lockfile) {
+  if (lockfiles.length === 0) {
     if (!installPromptShown) {
       installPromptShown = true;
       connection.window.showInformationMessage(
-        "LockGuard: No package-lock.json found. Run 'npm install' to enable vulnerability scanning."
+        "LockGuard: No lockfile found. Supports package-lock.json, requirements.txt, Pipfile.lock, and poetry.lock."
       );
     }
     return;
@@ -147,22 +198,21 @@ async function triggerScan() {
   installPromptShown = false;
 
   try {
-    const { packages } = parsePackageLock(projectRoot, lockfile);
+    const packages = parseDetectedLockfiles(projectRoot, lockfiles);
 
-    // Build current package map from lockfile
+    // Build current package map from lockfiles
     const currentMap = new Map<string, Package>();
     for (const pkg of packages) {
       currentMap.set(`${pkg.name}@${pkg.version}`, pkg);
     }
 
-    // Evict entries for packages no longer in the lockfile
+    // Evict entries for packages no longer in any lockfile
     for (const key of vulnCache.keys()) {
       if (!currentMap.has(key)) vulnCache.delete(key);
     }
 
     // Query OSV only for packages with no cache entry or a stale one.
-    // Deduplicate by name@version — the lockfile lists nested installs
-    // separately so the same name@version can appear multiple times.
+    // Deduplicate by name@version — lockfiles can list the same package multiple times.
     const seen = new Set<string>();
     const toQuery = packages.filter((pkg) => {
       const key = `${pkg.name}@${pkg.version}`;
@@ -195,7 +245,7 @@ async function triggerScan() {
       if (pkg) results.push({ package: pkg, vulnerabilities: entry.vulns });
     }
 
-    publishDiagnostics(projectRoot, results);
+    publishAllDiagnostics(projectRoot, results, lockfiles);
     connection.sendNotification("lockguard/done", { hadVulns: results.length > 0 });
     saveCache();
   } catch (err) {
@@ -213,19 +263,56 @@ async function triggerScan() {
 }
 
 // ── Diagnostics ───────────────────────────────────────────────────────────────
-function publishDiagnostics(root: string, results: ScanResult[]) {
-  const pkgJsonPath = path.join(root, "package.json");
-  const pkgJsonUri  = pathToFileURL(pkgJsonPath).toString();
 
-  let pkgJsonText = "";
-  try {
-    pkgJsonText = fs.readFileSync(pkgJsonPath, "utf8");
-  } catch {
-    // diagnostics will fall back to line 0
+/** Resolve the manifest file where diagnostics (squiggles) should appear */
+function resolveManifestPath(root: string, lockfiles: DetectedLockfile[]): Map<string, string> {
+  const manifests = new Map<string, string>(); // ecosystem → manifest file path
+
+  const hasPython = lockfiles.some((lf) => lf.type !== "npm");
+  const hasNpm    = lockfiles.some((lf) => lf.type === "npm");
+
+  if (hasNpm) {
+    manifests.set("npm", path.join(root, "package.json"));
   }
 
-  const diagnostics = buildDiagnostics(results, pkgJsonText);
-  connection.sendDiagnostics({ uri: pkgJsonUri, diagnostics });
+  if (hasPython) {
+    // Prefer pyproject.toml > Pipfile > requirements.txt for showing squiggles
+    const pyproject = path.join(root, "pyproject.toml");
+    const pipfile   = path.join(root, "Pipfile");
+    const reqTxt    = path.join(root, "requirements.txt");
+
+    if (fs.existsSync(pyproject))     manifests.set("PyPI", pyproject);
+    else if (fs.existsSync(pipfile))  manifests.set("PyPI", pipfile);
+    else if (fs.existsSync(reqTxt))   manifests.set("PyPI", reqTxt);
+  }
+
+  return manifests;
+}
+
+function publishAllDiagnostics(root: string, results: ScanResult[], lockfiles: DetectedLockfile[]) {
+  const manifests = resolveManifestPath(root, lockfiles);
+
+  // Split results by ecosystem
+  const npmResults  = results.filter((r) => r.package.ecosystem === "npm");
+  const pypiResults = results.filter((r) => r.package.ecosystem === "PyPI");
+
+  // Publish npm diagnostics to package.json
+  const npmManifest = manifests.get("npm");
+  if (npmManifest) {
+    let text = "";
+    try { text = fs.readFileSync(npmManifest, "utf8"); } catch {}
+    const diagnostics = buildDiagnostics(npmResults, text, "npm");
+    connection.sendDiagnostics({ uri: pathToFileURL(npmManifest).toString(), diagnostics });
+  }
+
+  // Publish Python diagnostics to the best manifest file
+  const pyManifest = manifests.get("PyPI");
+  if (pyManifest) {
+    let text = "";
+    try { text = fs.readFileSync(pyManifest, "utf8"); } catch {}
+    const diagnostics = buildDiagnostics(pypiResults, text, "PyPI");
+    connection.sendDiagnostics({ uri: pathToFileURL(pyManifest).toString(), diagnostics });
+  }
 }
 
 documents.listen(connection);

@@ -55,17 +55,27 @@ export function activate(context: vscode.ExtensionContext) {
   };
 
   const clientOptions: LanguageClientOptions = {
-    // Activate when package.json or package-lock.json is open
+    // Activate when any supported manifest or lockfile is open
     documentSelector: [
       { scheme: "file", pattern: "**/package.json" },
       { scheme: "file", pattern: "**/package-lock.json" },
+      { scheme: "file", pattern: "**/requirements.txt" },
+      { scheme: "file", pattern: "**/Pipfile" },
+      { scheme: "file", pattern: "**/Pipfile.lock" },
+      { scheme: "file", pattern: "**/pyproject.toml" },
+      { scheme: "file", pattern: "**/poetry.lock" },
     ],
     synchronize: {
       // Tell VS Code which files to watch and relay to the server
       fileEvents: [
+        // npm
         vscode.workspace.createFileSystemWatcher("**/package-lock.json"),
         vscode.workspace.createFileSystemWatcher("**/package.json"),
         vscode.workspace.createFileSystemWatcher("**/node_modules/.package-lock.json"),
+        // Python
+        vscode.workspace.createFileSystemWatcher("**/requirements.txt"),
+        vscode.workspace.createFileSystemWatcher("**/Pipfile.lock"),
+        vscode.workspace.createFileSystemWatcher("**/poetry.lock"),
       ],
     },
     middleware: {
@@ -142,14 +152,19 @@ export function activate(context: vscode.ExtensionContext) {
     }
   );
 
-  // Register quick-fix provider for package.json
-  context.subscriptions.push(
-    vscode.languages.registerCodeActionsProvider(
-      { scheme: "file", language: "json", pattern: "**/package.json" },
-      new VulnFixProvider(),
-      { providedCodeActionKinds: VulnFixProvider.providedCodeActionKinds }
-    )
-  );
+  // Register quick-fix provider for all supported manifest files
+  const vulnFix = new VulnFixProvider();
+  const fixKinds = { providedCodeActionKinds: VulnFixProvider.providedCodeActionKinds };
+  for (const selector of [
+    { scheme: "file", language: "json",    pattern: "**/package.json" },
+    { scheme: "file",                      pattern: "**/requirements.txt" },
+    { scheme: "file",                      pattern: "**/Pipfile" },
+    { scheme: "file",                      pattern: "**/pyproject.toml" },
+  ] as vscode.DocumentSelector[]) {
+    context.subscriptions.push(
+      vscode.languages.registerCodeActionsProvider(selector, vulnFix, fixKinds)
+    );
+  }
 }
 
 function showScanningStatus(scanned: number, total: number) {
